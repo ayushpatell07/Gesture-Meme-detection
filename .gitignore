@@ -1,5 +1,8 @@
 # Esto ignora archivos que no deben subirse
 .venv/
+venv/
+output_tracked.jpg
+output_comparison.jpg
 __pycache__/
 .env
 desktop.ini

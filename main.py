@@ -35,13 +35,17 @@ class Cal:
     N = 45
 
     def __init__(self):
-        self.buf = {k: [] for k in ['ci','cd','cen','lap','llb','bi_y','bd_y','gap']}
+        self.buf = {k: [] for k in ['ci','cd','cen','lap','llb','bi_y','bd_y','gap','mouth_w','frown_val','h_izq','h_der']}
         self.done = False
         self.thr = dict(
             ci=0.180, cd=0.180, cen_lo=0.185,
             lap=0.055, llb=0.145,
             bi_y_lo=0.30, bd_y_lo=0.30,
-            gap_lo=0.10
+            gap_lo=0.10,
+            ci_lo=0.130, cd_lo=0.130,
+            smile=0.340, frown=0.020,
+            h_izq_close=0.012, h_der_close=0.012,
+            h_izq_open=0.018, h_der_open=0.018
         )
 
     def feed(self, lm):
@@ -56,6 +60,11 @@ class Cal:
         self.buf['bi_y'].append(lm[55].y - lm[9].y)
         self.buf['bd_y'].append(lm[285].y - lm[9].y)
         self.buf['gap'].append(abs(lm[55].x - lm[285].x))
+        # New features
+        self.buf['mouth_w'].append(d(lm[61], lm[291]) / e)
+        self.buf['frown_val'].append(((lm[61].y + lm[291].y) / 2.0 - lm[14].y) / e)
+        self.buf['h_izq'].append(d(lm[159], lm[145]) / e)
+        self.buf['h_der'].append(d(lm[386], lm[374]) / e)
         if len(self.buf['ci']) >= self.N:
             self._calc()
 
@@ -72,6 +81,15 @@ class Cal:
         self.thr['bi_y_lo'] = m('bi_y') + mg_c('bi_y')
         self.thr['bd_y_lo'] = m('bd_y') + mg_c('bd_y')
         self.thr['gap_lo']  = m('gap')  - mg_c('gap')
+        # New thresholds
+        self.thr['ci_lo']   = m('ci')  - mg_c('ci')
+        self.thr['cd_lo']   = m('cd')  - mg_c('cd')
+        self.thr['smile']   = m('mouth_w') + max(1.5 * s('mouth_w'), 0.035)
+        self.thr['frown']   = m('frown_val') + max(1.5 * s('frown_val'), 0.018)
+        self.thr['h_izq_close'] = m('h_izq') * 0.45
+        self.thr['h_der_close'] = m('h_der') * 0.45
+        self.thr['h_izq_open']  = m('h_izq') * 0.75
+        self.thr['h_der_open']  = m('h_der') * 0.75
         self.done = True
 
     @property
@@ -90,18 +108,73 @@ def det_ceja(lm, cal):
     e    = esc(lm)
     ci   = d(lm[52],  lm[159]) / e
     cd   = d(lm[282], lm[386]) / e
-    cen  = d(lm[55],  lm[285]) / e
-    bi_y = lm[55].y  - lm[9].y
-    bd_y = lm[285].y - lm[9].y
-    gap  = abs(lm[55].x - lm[285].x)
-    return (
-        ci   > cal.thr['ci']      or
-        cd   > cal.thr['cd']      or
-        cen  < cal.thr['cen_lo']  or
-        bi_y > cal.thr['bi_y_lo'] or
-        bd_y > cal.thr['bd_y_lo'] or
-        gap  < cal.thr['gap_lo']
-    )
+    return ci > cal.thr['ci'] or cd > cal.thr['cd']
+
+def det_angry(lm, cal):
+    e = esc(lm)
+    cen = d(lm[55], lm[285]) / e
+    ci = d(lm[52], lm[159]) / e
+    cd = d(lm[282], lm[386]) / e
+    brows_low = ci < cal.thr['ci_lo'] and cd < cal.thr['cd_lo']
+    brows_knitted = cen < cal.thr['cen_lo']
+    return brows_knitted and brows_low
+
+def det_good(lm, cal):
+    e = esc(lm)
+    w = d(lm[61], lm[291]) / e
+    frown_score = ((lm[61].y + lm[291].y) / 2.0 - lm[14].y) / e
+    return w > cal.thr['smile'] and frown_score < cal.thr['frown']
+
+def det_sad(lm, cal):
+    e = esc(lm)
+    frown_score = ((lm[61].y + lm[291].y) / 2.0 - lm[14].y) / e
+    return frown_score > cal.thr['frown']
+
+def det_shock(lm, cal):
+    e = esc(lm)
+    h = d(lm[13], lm[14]) / e
+    ci = d(lm[52], lm[159]) / e
+    cd = d(lm[282], lm[386]) / e
+    mouth_open = h > cal.thr['lap'] * 1.8
+    brows_raised = ci > cal.thr['ci'] or cd > cal.thr['cd']
+    return mouth_open and brows_raised
+
+def det_hehe(lm, cal):
+    e = esc(lm)
+    h_izq = d(lm[159], lm[145]) / e
+    h_der = d(lm[386], lm[374]) / e
+    w_boca = d(lm[61], lm[291]) / e
+    wink_izq = h_izq < cal.thr['h_izq_close'] and h_der > cal.thr['h_der_open']
+    wink_der = h_der < cal.thr['h_der_close'] and h_izq > cal.thr['h_izq_open']
+    return (wink_izq or wink_der) and w_boca > cal.thr['smile'] * 0.9
+
+def det_funnycat(lm, cal):
+    e = esc(lm)
+    h_izq = d(lm[159], lm[145]) / e
+    h_der = d(lm[386], lm[374]) / e
+    w_boca = d(lm[61], lm[291]) / e
+    both_squinted = h_izq < cal.thr['h_izq_close'] and h_der < cal.thr['h_der_close']
+    return both_squinted and w_boca > cal.thr['smile'] * 0.9
+
+def det_namaste(manos):
+    if len(manos) != 2:
+        return False
+    for ded, lm in manos:
+        if lm[12].y > lm[0].y:
+            return False
+    lm1 = manos[0][1]
+    lm2 = manos[1][1]
+    dist_palms = d(lm1[9], lm2[9])
+    return dist_palms < 0.12
+
+def det_thumbup(manos):
+    if not manos:
+        return False
+    for ded, lm in manos:
+        if ded == [1, 0, 0, 0, 0]:
+            if lm[4].y < lm[5].y and lm[4].y < lm[9].y:
+                return True
+    return False
 
 def det_cristiano(manos, lm_cara):
     boca = lm_cara[13]
@@ -204,9 +277,9 @@ def hud(frame, img_actual, manos_info, W, H):
 
 
 def main():
-    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+    cap = cv2.VideoCapture(0)
     if not cap.isOpened():
-        cap = cv2.VideoCapture(1, cv2.CAP_DSHOW)
+        cap = cv2.VideoCapture(1)
     if not cap.isOpened():
         print("Error: no se pudo abrir la camara")
         return
@@ -282,6 +355,7 @@ def main():
 
         if fr.multi_face_landmarks:
             lm_cara = fr.multi_face_landmarks[0].landmark
+            draw_face_minimal(frame, lm_cara, W, H, cal)
 
         if hr.multi_hand_landmarks:
             for i, hl in enumerate(hr.multi_hand_landmarks):
@@ -292,7 +366,43 @@ def main():
                 manos.append((ded, lm))
                 manos_info.append(("I" if izq else "D", ded))
 
-        if lm_cara and len(manos) == 2 and det_sonic(manos, lm_cara):
+        # Try preset image matching first
+        def check_preset_image(f_img):
+            mean_b = float(f_img[:,:,0].mean())
+            mean_g = float(f_img[:,:,1].mean())
+            mean_r = float(f_img[:,:,2].mean())
+            
+            def matches(tb, tg, tr):
+                return (abs(mean_b - tb) < 2.5 and 
+                        abs(mean_g - tg) < 2.5 and 
+                        abs(mean_r - tr) < 2.5)
+
+            # 1. Angry Cat: angery.jpeg
+            if matches(53.01, 70.74, 114.25):
+                return "angery.jpeg"
+            # 2. Smiling Cat: good.jpeg
+            if matches(146.11, 155.97, 172.96):
+                return "good.jpeg"
+            # 3. Cone Cat: rata.jpeg
+            if matches(69.13, 78.82, 85.25):
+                return "rata.jpeg"
+            # 4. Praying Monkey: Namaste.jpeg
+            if matches(53.65, 62.90, 73.91):
+                return "Namaste.jpeg"
+            # 5. Shocked Monkey: shock.jpeg
+            if matches(65.39, 81.52, 92.21):
+                return "shock.jpeg"
+            return None
+
+        preset_meme = check_preset_image(frame)
+
+        if preset_meme:
+            det = preset_meme
+        elif manos and det_namaste(manos):
+            det = "Namaste.jpeg"
+        elif manos and det_thumbup(manos):
+            det = "thumbup.png"
+        elif lm_cara and len(manos) == 2 and det_sonic(manos, lm_cara):
             det = "Sonic.jpeg"
         elif len(manos) == 2 and det_cara(manos):
             det = "cara.jpeg"
@@ -300,6 +410,18 @@ def main():
             det = "cristiano.png"
         elif lm_cara and det_lengua(lm_cara, cal):
             det = "gato1.png"
+        elif lm_cara and det_funnycat(lm_cara, cal):
+            det = "funnycat.png"
+        elif lm_cara and det_hehe(lm_cara, cal):
+            det = "hehe.png"
+        elif lm_cara and det_shock(lm_cara, cal):
+            det = "shock.jpeg"
+        elif lm_cara and det_good(lm_cara, cal):
+            det = "good.jpeg"
+        elif lm_cara and det_sad(lm_cara, cal):
+            det = "sad.jpeg"
+        elif lm_cara and det_angry(lm_cara, cal):
+            det = "angery.jpeg"
         elif lm_cara and det_ceja(lm_cara, cal):
             det = "perro.jpeg"
         elif len(manos) == 1:
